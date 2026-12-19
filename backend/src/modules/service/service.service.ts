@@ -1,12 +1,26 @@
 import { Prisma } from "@prisma/client";
 import { IServiceRepository } from "./service.repository.interface.js";
-import { CreateServiceDTO, ListServicesQuery, UpdateServiceDTO } from "./service.types.js";
+import { CreateServiceDTO, ListServicesQuery, UpdateServiceDTO, ServiceListResult } from "./service.types.js";
 import { AppError } from "../../common/errors/AppError.js";
 
 export class ServiceService {
     constructor(
         private readonly serviceRepo: IServiceRepository,
     ) {}
+
+    private handleWriteError(error: unknown): never {
+        if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2002"
+        ) {
+            throw new AppError(
+                "A service with this name already exists",
+                409,
+            );
+        }
+
+        throw error;
+    }
 
     async createService(
         organizationId: string,
@@ -17,7 +31,7 @@ export class ServiceService {
             name: input.name.trim(),
         };
 
-        const existing = 
+        const existing =
             await this.serviceRepo.findByName(
                 organizationId,
                 normalizedInput.name,
@@ -32,29 +46,19 @@ export class ServiceService {
 
         try {
             return await this.serviceRepo.create({
-                ...input,
+                ...normalizedInput,
                 organizationId,
             });
         } catch (error: unknown) {
-            if (
-                error instanceof Prisma.PrismaClientKnownRequestError &&
-                error.code === "P2002"
-            ) {
-                throw new AppError(
-                    "A service with this name already exists",
-                    409,
-                );
-            }
-
-            throw error;
+            this.handleWriteError(error);
         }
     }
 
     async listService(
         organizationId: string,
         query: ListServicesQuery,
-    ) {
-        const result = 
+    ): Promise<ServiceListResult> {
+        const result =
             await this.serviceRepo.list({
                 organizationId,
                 query,
@@ -64,7 +68,9 @@ export class ServiceService {
             ...result,
             page: query.page,
             limit: query.limit,
-            totalPages: Math.ceil(result.total / query.limit),
+            totalPages: Math.ceil(
+                result.total / query.limit,
+            ),
         };
     }
 
@@ -72,7 +78,7 @@ export class ServiceService {
         organizationId: string,
         serviceId: string,
     ) {
-        const service = 
+        const service =
             await this.serviceRepo.findById(
                 organizationId,
                 serviceId,
@@ -80,8 +86,8 @@ export class ServiceService {
 
         if (!service) {
             throw new AppError(
-                "Service not found", 
-                404
+                "Service not found",
+                404,
             );
         }
 
@@ -93,16 +99,30 @@ export class ServiceService {
         serviceId: string,
         input: UpdateServiceDTO,
     ) {
-        await this.getService(organizationId, serviceId);
+        await this.getService(
+            organizationId,
+            serviceId,
+        );
 
-        if (input.name !== undefined) {
-            const existing = 
+        const normalizedInput = {
+            ...input,
+
+            ...(input.name !== undefined
+                ? { name: input.name.trim() }
+                : {}),
+        };
+
+        if (normalizedInput.name !== undefined) {
+            const existing =
                 await this.serviceRepo.findByName(
                     organizationId,
-                    input.name,
+                    normalizedInput.name,
                 );
 
-            if (existing && existing.id !== serviceId) {
+            if (
+                existing &&
+                existing.id !== serviceId
+            ) {
                 throw new AppError(
                     "A service with this name already exists",
                     409,
@@ -111,33 +131,23 @@ export class ServiceService {
         }
 
         try {
-            const updated = 
+            const updated =
                 await this.serviceRepo.update({
                     organizationId,
                     serviceId,
-                    data: input,
+                    data: normalizedInput,
                 });
 
             if (!updated) {
                 throw new AppError(
-                    "Service not found", 
-                    404
+                    "Service not found",
+                    404,
                 );
             }
 
             return updated;
-        } catch (error) {
-            if (
-                error instanceof Prisma.PrismaClientKnownRequestError &&
-                error.code === "P2002"
-            ) {
-                throw new AppError(
-                    "A service with this name already exists",
-                    409,
-                );
-            }
-
-            throw error;
+        } catch (error: unknown) {
+            this.handleWriteError(error);
         }
     }
 
@@ -146,7 +156,7 @@ export class ServiceService {
         serviceId: string,
         isActive: boolean,
     ) {
-        const service = 
+        const service =
             await this.serviceRepo.updateStatus({
                 organizationId,
                 serviceId,
@@ -155,8 +165,8 @@ export class ServiceService {
 
         if (!service) {
             throw new AppError(
-                "Service not found", 
-                404
+                "Service not found",
+                404,
             );
         }
 

@@ -59,9 +59,10 @@ export class ServiceRepository implements IServiceRepository {
         const [items, total] = await prisma.$transaction([
             prisma.service.findMany({
                 where,
-                orderBy: {
-                    createdAt: "desc",
-                },
+                orderBy: [
+                    { createdAt: "desc" },
+                    { id: "desc" },
+                ],
                 skip: (query.page - 1) * query.limit,
                 take: query.limit,
             }),
@@ -82,8 +83,8 @@ export class ServiceRepository implements IServiceRepository {
             ),
         };
 
-        const result = 
-            await prisma.service.updateMany({
+        const [updated] = 
+            await prisma.service.updateManyAndReturn({
                 where: {
                     id: data.serviceId,
                     organizationId: data.organizationId,
@@ -91,16 +92,12 @@ export class ServiceRepository implements IServiceRepository {
                 data: updateData,
             });
 
-        if (result.count == 0) {
-            return null;
-        }
-
-        return this.findById(data.organizationId, data.serviceId);
+        return updated ?? null;
     }
 
     async updateStatus(data: IUpdateServiceStatusData): Promise<Service | null> {
-        const result = 
-            await prisma.service.updateMany({
+        const [updatedStatus] = 
+            await prisma.service.updateManyAndReturn({
                 where: {
                     id: data.serviceId,
                     organizationId: data.organizationId,
@@ -110,10 +107,6 @@ export class ServiceRepository implements IServiceRepository {
                 }
             });
 
-        if (result.count === 0) {
-            return null;
-        }
-
-        return this.findById(data.organizationId, data.serviceId);
+        return updatedStatus ?? null;
     }
 }

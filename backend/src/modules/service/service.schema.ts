@@ -22,7 +22,11 @@ const durationSchema = z
 const priceSchema = z
     .number()
     .min(0, "Price cannot be negative")
-    .max(99999999.99, "Price is too high");
+    .max(99999999.99, "Price is too high")
+    .multipleOf(
+        0.01,
+        "Price cannot have more than 2 decimal places",
+    );
 
 export const createServiceSchema = z.object({
     name: serviceNameSchema,

@@ -7,31 +7,22 @@ import { sendResponse } from "../../common/utils/sendResponse.js";
 
 export const getAvailability = CatchAsync(
     async (req: Request, res: Response) => {
-        const query = availabilityQuerySchema.safeParse(
-            req.query,
-        );
+        const query = availabilityQuerySchema.parse(req.query);
 
-        if (!query.success) {
-            throw new AppError(
-                "Invalid availability query",
-                400,
-            );
-        }
-
-        const organizationId = req.user?.organizationId;
+        const organizationId = req.organization?.id;
 
         if (!organizationId) {
             throw new AppError(
                 "Organization context is missing",
-                401,
+                403,
             );
         }
 
         const result =
             await availabilityService.getAvailableSlots({
                 organizationId,
-                serviceId: query.data.serviceId,
-                date: query.data.date,
+                serviceId: query.serviceId,
+                date: query.date,
             });
 
         sendResponse(res, 200, {

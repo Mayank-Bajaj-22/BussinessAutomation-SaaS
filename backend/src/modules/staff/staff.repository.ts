@@ -1,6 +1,7 @@
 import { Prisma, Staff } from "@prisma/client";
 import { IAssignStaffServicesData, ICreateStaffData, IListStaffInput, IServiceAssignmentResult, IStaffRepository, IUpdateStaffData, IUpdateStaffStatusData } from "./staff.repository.interface.js";
 import { prisma } from "../../lib/prisma.js";
+import { AppError } from "../../common/errors/AppError.js";
 
 export class StaffRepository implements IStaffRepository {
     async create(data: ICreateStaffData): Promise<Staff> {
@@ -144,7 +145,10 @@ export class StaffRepository implements IStaffRepository {
             });
 
             if (services.length !== serviceIds.length) {
-                throw new Error("STAFF_SERVICE_ORGANIZATION_MISMATCH");
+                throw new AppError(
+                    "STAFF_SERVICE_ORGANIZATION_MISMATCH",
+                    400,
+                );
             }
 
             await tx.staffService.deleteMany({

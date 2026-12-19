@@ -1,8 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { AppError } from "../../common/errors/AppError.js";
 import { IStaffRepository } from "./staff.repository.interface.js";
-import { AssignStaffServicesDTO, CreateStaffDTO, UpdateStaffDTO } from "./staff.types.js";
-import { ListServicesQuery } from "../service/service.types.js";
+import { AssignStaffServicesDTO, CreateStaffDTO, ListStaffQuery, UpdateStaffDTO } from "./staff.types.js";
 
 export class StaffService {
     constructor(
@@ -29,19 +28,19 @@ export class StaffService {
                     409,
                 );
             }
+        }
 
-            if (input.phone) {
-                const existing = await this.staffRepo.findByPhone(
-                    organizationId,
-                    input.phone,
+        if (input.phone) {
+            const existing = await this.staffRepo.findByPhone(
+                organizationId,
+                input.phone,
+            );
+
+            if (existing && existing.id !== excludeStaffId) {
+                throw new AppError(
+                    "A staff member with this phone already exists",
+                    409,
                 );
-
-                if (existing && existing.id !== excludeStaffId) {
-                    throw new AppError(
-                        "A staff member with this phone already exists",
-                        409,
-                    );
-                }
             }
         }
     }
@@ -80,7 +79,7 @@ export class StaffService {
 
     async listStaff(
         organizationId: string,
-        query: ListServicesQuery,
+        query: ListStaffQuery,
     ) {
         const result = await this.staffRepo.list({
             organizationId,

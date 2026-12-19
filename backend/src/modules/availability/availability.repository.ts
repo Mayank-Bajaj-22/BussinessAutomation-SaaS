@@ -4,27 +4,35 @@ import {
 } from "@prisma/client";
 
 import { prisma } from "../../lib/prisma.js";
+import { AppError } from "../../common/errors/AppError.js";
 
 import {
+    AvailabilityData,
     IAvailabilityRepository,
 } from "./availability.repository.interface.js";
 
-export class AvailabilityRepository implements IAvailabilityRepository {
+import {
+    getLocalDayBounds,
+} from "./availability.helper.js";
+
+export class AvailabilityRepository
+    implements IAvailabilityRepository {
+
     async getAvailabilityData(
         organizationId: string,
         serviceId: string,
         dayOfWeek: DayOfWeek,
-        dayStart: Date,
-        dayEnd: Date,
-    ) {
+        date: string,
+    ): Promise<AvailabilityData> {
+
         const [settings, organizationHours, service] =
             await Promise.all([
                 prisma.organizationSettings.findUnique({
-                    where: { 
-                        organizationId 
+                    where: {
+                        organizationId,
                     },
-                    select: { 
-                        timezone: true 
+                    select: {
+                        timezone: true,
                     },
                 }),
 
@@ -52,10 +60,12 @@ export class AvailabilityRepository implements IAvailabilityRepository {
                         name: true,
                         durationMinutes: true,
                         isActive: true,
+
                         staffMembers: {
                             where: {
-                                staff: { 
-                                    isActive: true 
+                                staff: {
+                                    organizationId,
+                                    isActive: true,
                                 },
                             },
                             select: {
@@ -64,9 +74,10 @@ export class AvailabilityRepository implements IAvailabilityRepository {
                                         id: true,
                                         name: true,
                                         isActive: true,
+
                                         workingHours: {
-                                            where: { 
-                                                dayOfWeek 
+                                            where: {
+                                                dayOfWeek,
                                             },
                                             select: {
                                                 dayOfWeek: true,
@@ -86,41 +97,63 @@ export class AvailabilityRepository implements IAvailabilityRepository {
             ]);
 
         if (!settings) {
-            throw new Error(
+            throw new AppError(
                 "Organization settings are not configured",
+                500,
+                false,
             );
         }
+
+        const { dayStart, dayEnd } = getLocalDayBounds(
+            date,
+            settings.timezone,
+        );
 
         const staffIds =
             service?.staffMembers.map(
                 (member) => member.staff.id,
             ) ?? [];
 
-        const appointments = staffIds.length
-            ? await prisma.appointment.findMany({
-                where: {
-                    organizationId,
-                    staffId: { 
-                        in: staffIds 
+        const appointments =
+            service?.isActive &&
+            organizationHours &&
+            !organizationHours.isClosed &&
+            staffIds.length > 0
+
+                ? await prisma.appointment.findMany({
+                    where: {
+                        organizationId,
+
+                        staffId: {
+                            in: staffIds,
+                        },
+
+                        status: {
+                            in: [
+                                AppointmentStatus.PENDING,
+                                AppointmentStatus.CONFIRMED,
+                            ],
+                        },
+
+                        startAt: {
+                            lt: dayEnd,
+                        },
+
+                        endAt: {
+                            gt: dayStart,
+                        },
                     },
-                    status: {
-                    in: [
-                        AppointmentStatus.PENDING,
-                        AppointmentStatus.CONFIRMED,
-                    ],
+
+                    select: {
+                        id: true,
+                        staffId: true,
+                        startAt: true,
+                        endAt: true,
+                        status: true,
                     },
-                    startAt: { lt: dayEnd },
-                    endAt: { gt: dayStart },
-                },
-                select: {
-                    id: true,
-                    staffId: true,
-                    startAt: true,
-                    endAt: true,
-                    status: true,
-                },
                 })
-            : [];
+
+                : [];
 
         return {
             timezone: settings.timezone,

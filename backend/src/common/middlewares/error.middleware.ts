@@ -1,5 +1,7 @@
 import { NextFunction, Request, Response } from "express";
 import { env } from "../../config/env.config.js";
+import { ZodError } from "zod";
+import { AppError } from "../errors/AppError.js";
 
 export const globalErrorHandler = (
     err: any,
@@ -7,11 +9,31 @@ export const globalErrorHandler = (
     res: Response,
     next: NextFunction,
 ) => {
-    let error = {...err};
+    if (res.headersSent) {
+        return next(err);
+    }
 
-    error.message = err.message;
-    error.statusCode = err.statusCode || 500;
-    error.status = err.status || "error";
+    if (err instanceof ZodError) {
+        const message = err.issues
+            .map((issue) => {
+                const path = issue.path.length > 0
+                    ? issue.path.join(".")
+                    : "request";
+
+                return `${path}: ${issue.message}`;
+            })
+            .join(", ");
+
+        err = new AppError(message, 400);
+    }
+
+    const error = {
+        ...err,
+        message: err.message,
+        stack: err.stack,
+        statusCode: err.statusCode || 500,
+        status: err.status || "error",
+    };
 
     if (env.NODE_ENV === "development") {
         return res.status(error.statusCode).json({

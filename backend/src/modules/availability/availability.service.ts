@@ -1,7 +1,21 @@
 import { DayOfWeek } from "@prisma/client";
-import { IAvailabilityRepository } from "./availability.repository.interface.js";
-import { getDayOfWeek, localTimeToUtc, minutesToTime, timeToMinutes } from "./availability.helper.js";
+
+import {
+    AvailabilityAppointment,
+    IAvailabilityRepository,
+} from "./availability.repository.interface.js";
+
+import {
+    getDayOfWeek,
+    localTimeToUtc,
+    minutesToTime,
+    timeToMinutes,
+    isValidLocalTime,
+} from "./availability.helper.js";
+
 import { AppError } from "../../common/errors/AppError.js";
+
+const SLOT_INTERVAL_MINUTES = 15;
 
 interface GetAvailabilityInput {
     organizationId: string;
@@ -9,27 +23,48 @@ interface GetAvailabilityInput {
     date: string;
 }
 
+interface AvailabilitySlot {
+    staffId: string;
+    staffName: string;
+    startAt: string;
+    endAt: string;
+    localStartTime: string;
+    localEndTime: string;
+}
+
 export class AvailabilityService {
     constructor(
-        private readonly availabilityRepo : IAvailabilityRepository,
+        private readonly availabilityRepo:
+            IAvailabilityRepository,
     ) {}
 
-    async getAvailableSlots(input: GetAvailabilityInput) {
-        const { organizationId, serviceId, date } = input;
+    async getAvailableSlots(
+        input: GetAvailabilityInput,
+    ) {
+        const {
+            organizationId,
+            serviceId,
+            date,
+        } = input;
 
-        const dayOfWeek: DayOfWeek = getDayOfWeek(date);
+        const dayOfWeek: DayOfWeek =
+            getDayOfWeek(date);
 
-        const data = 
+        const data =
             await this.availabilityRepo.getAvailabilityData(
                 organizationId,
                 serviceId,
                 dayOfWeek,
-                new Date(`${date}T00:00:00.000Z`),
-                new Date(`${date}T23:59:59.999Z`),
+                date,
             );
 
-        const { timezone, organizationHours, service, appointments } = data;
-        
+        const {
+            timezone,
+            organizationHours,
+            service,
+            appointments,
+        } = data;
+
         if (!service || !service.isActive) {
             throw new AppError(
                 "Service not found or inactive",
@@ -37,17 +72,36 @@ export class AvailabilityService {
             );
         }
 
-        if (!organizationHours || !organizationHours.isClosed) {
-            return {
-                date,
-                timezone,
-                service: {
-                    id: service.id,
-                    name: service.name,
-                    durationMinutes: service.durationMinutes,
-                },
-                slots: [],
-            };
+        const slots: AvailabilitySlot[] = [];
+
+        const result = {
+            date,
+            timezone,
+            service: {
+                id: service.id,
+                name: service.name,
+                durationMinutes: service.durationMinutes,
+            },
+            slots,
+        };
+
+        // Closed organization or missing working hours.
+        if (
+            !organizationHours ||
+            organizationHours.isClosed
+        ) {
+            return result;
+        }
+
+        if (
+            !Number.isInteger(service.durationMinutes) ||
+            service.durationMinutes <= 0
+        ) {
+            throw new AppError(
+                "Invalid service duration",
+                500,
+                false,
+            );
         }
 
         const orgOpen = timeToMinutes(
@@ -62,19 +116,31 @@ export class AvailabilityService {
             throw new AppError(
                 "Invalid organization working hours",
                 500,
+                false,
             );
         }
 
         const now = new Date();
 
-        const slots: {
-            staffId: string;
-            staffName: string;
-            startAt: string;
-            endAt: string;
-            localStartTime: string;
-            localEndTime: string;
-        }[] = [];
+        // Group appointments by staff ID.
+        const appointmentsByStaff = new Map<
+            string,
+            AvailabilityAppointment[]
+        >();
+
+        for (const appointment of appointments) {
+            const existing =
+                appointmentsByStaff.get(
+                    appointment.staffId,
+                ) ?? [];
+
+            existing.push(appointment);
+
+            appointmentsByStaff.set(
+                appointment.staffId,
+                existing,
+            );
+        }
 
         for (const member of service.staffMembers) {
             const staff = member.staff;
@@ -83,7 +149,12 @@ export class AvailabilityService {
 
             const schedule = staff.workingHours[0];
 
-            if (!schedule || !schedule.isWorking || !schedule.startTime || !schedule.endTime) {
+            if (
+                !schedule ||
+                !schedule.isWorking ||
+                !schedule.startTime ||
+                !schedule.endTime
+            ) {
                 continue;
             }
 
@@ -97,6 +168,7 @@ export class AvailabilityService {
 
             if (staffClose <= staffOpen) continue;
 
+            // Intersection of organization and staff hours.
             const availableStart = Math.max(
                 orgOpen,
                 staffOpen,
@@ -107,6 +179,10 @@ export class AvailabilityService {
                 staffClose,
             );
 
+            if (availableEnd <= availableStart) {
+                continue;
+            }
+
             const breakStart = schedule.breakStart
                 ? timeToMinutes(schedule.breakStart)
                 : null;
@@ -115,21 +191,41 @@ export class AvailabilityService {
                 ? timeToMinutes(schedule.breakEnd)
                 : null;
 
-            const staffAppointments = appointments.filter(
-                (appointment) =>
-                appointment.staffId === staff.id,
-            );
+            // Reject inconsistent break configuration.
+            if (
+                (breakStart === null) !==
+                (breakEnd === null)
+            ) {
+                continue;
+            }
+
+            if (
+                breakStart !== null &&
+                breakEnd !== null &&
+                (
+                    breakEnd <= breakStart ||
+                    breakStart < staffOpen ||
+                    breakEnd > staffClose
+                )
+            ) {
+                continue;
+            }
+
+            const staffAppointments =
+                appointmentsByStaff.get(staff.id) ?? [];
 
             for (
                 let startMinute = availableStart;
-                startMinute + service.durationMinutes <=
-                availableEnd;
-                startMinute += 15
+
+                startMinute + service.durationMinutes
+                    <= availableEnd;
+
+                startMinute += SLOT_INTERVAL_MINUTES
             ) {
                 const endMinute =
                     startMinute + service.durationMinutes;
 
-                // Reject slots that overlap the staff break.
+                // Reject slots overlapping staff break.
                 if (
                     breakStart !== null &&
                     breakEnd !== null &&
@@ -139,8 +235,11 @@ export class AvailabilityService {
                     continue;
                 }
 
-                const localStart = minutesToTime(startMinute);
-                const localEnd = minutesToTime(endMinute);
+                const localStart =
+                    minutesToTime(startMinute);
+
+                const localEnd =
+                    minutesToTime(endMinute);
 
                 const startAt = localTimeToUtc(
                     date,
@@ -154,14 +253,47 @@ export class AvailabilityService {
                     timezone,
                 );
 
-                // Do not return past slots.
+                // Reject nonexistent local times during DST.
+                if (
+                    !isValidLocalTime(
+                        startAt,
+                        date,
+                        localStart,
+                        timezone,
+                    ) ||
+                    !isValidLocalTime(
+                        endAt,
+                        date,
+                        localEnd,
+                        timezone,
+                    )
+                ) {
+                    continue;
+                }
+
+                // Ensure actual elapsed duration is correct.
+                const actualDuration =
+                    (
+                        endAt.getTime() -
+                        startAt.getTime()
+                    ) / 60_000;
+
+                if (
+                    actualDuration !==
+                    service.durationMinutes
+                ) {
+                    continue;
+                }
+
+                // Reject past slots.
                 if (startAt <= now) continue;
 
-                // Overlap test: [startAt, endAt)
-                const hasConflict = staffAppointments.some(
-                    (appointment) =>
-                        startAt < appointment.endAt &&
-                        endAt > appointment.startAt,
+                // Reject overlapping appointments.
+                const hasConflict =
+                    staffAppointments.some(
+                        (appointment) =>
+                            startAt < appointment.endAt &&
+                            endAt > appointment.startAt,
                     );
 
                 if (hasConflict) continue;
@@ -180,18 +312,10 @@ export class AvailabilityService {
         slots.sort(
             (a, b) =>
                 new Date(a.startAt).getTime() -
-                new Date(b.startAt).getTime(),
-            );
+                new Date(b.startAt).getTime() ||
+                a.staffId.localeCompare(b.staffId),
+        );
 
-        return {
-            date,
-            timezone,
-            service: {
-                id: service.id,
-                name: service.name,
-                durationMinutes: service.durationMinutes,
-            },
-            slots,
-        };
+        return result;
     }
 }
