@@ -1,4 +1,4 @@
-import { Message, MessageDirection, MessageStatus, MessageType, WhatsAppAccount, WhatsAppAccountStatus } from "@prisma/client";
+import { WhatsAppAccount, WhatsAppAccountStatus } from "@prisma/client";
 
 export interface CreateWhatsAppAccountData {
     organizationId: string;
