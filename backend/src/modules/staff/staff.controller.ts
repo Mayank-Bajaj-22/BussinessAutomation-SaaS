@@ -1,7 +1,7 @@
 import { Request, Response } from "express";
 import { CatchAsync } from "../../common/utils/CatchAsync.js";
 import { getStaffOrganizationId } from "./staff.helper.js";
-import { assignStaffServicesSchema, createStaffSchema, staffIdParamsSchema, staffListQuerySchema, staffStatusSchema, updateStaffSchema } from "./staff.schema.js";
+import { assignStaffServicesSchema, createStaffSchema, staffIdParamsSchema, staffListQuerySchema, staffStatusSchema, updateStaffSchema, updateStaffWorkingHoursSchema } from "./staff.schema.js";
 import { staffService } from "./staff.container.js";
 import { sendResponse } from "../../common/utils/sendResponse.js";
 import { toStaffResponse } from "./staff.mapper.js";
@@ -127,6 +127,56 @@ export const assignStaffServices = CatchAsync(
                 staff: toStaffResponse(result.staff),
                 serviceIds: result.serviceIds,
             },
+        });
+    },
+);
+
+export const getStaffWorkingHours = CatchAsync(
+    async (req: Request, res: Response) => {
+        const organizationId =
+            getStaffOrganizationId(req);
+
+        const { staffId } =
+            staffIdParamsSchema.parse(req.params);
+
+        const result =
+            await staffService.getWorkingHours(
+                organizationId,
+                staffId,
+            );
+
+        sendResponse(res, 200, {
+            success: true,
+            message: "Staff working hours fetched successfully",
+            data: result,
+        });
+    },
+);
+
+export const updateStaffWorkingHours = CatchAsync(
+    async (req: Request, res: Response) => {
+        const organizationId =
+            getStaffOrganizationId(req);
+
+        const { staffId } =
+            staffIdParamsSchema.parse(req.params);
+
+        const input =
+            updateStaffWorkingHoursSchema.parse(
+                req.body,
+            );
+
+        const result =
+            await staffService.updateWorkingHours(
+                organizationId,
+                staffId,
+                input,
+            );
+
+        sendResponse(res, 200, {
+            success: true,
+            message: "Staff working hours updated successfully",
+            data: result,
         });
     },
 );

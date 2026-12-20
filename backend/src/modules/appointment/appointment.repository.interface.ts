@@ -1,4 +1,4 @@
-import { Appointment } from "@prisma/client";
+import { Appointment, AppointmentStatus } from "@prisma/client";
 import { CreateAppointmentDTO, ListAppointmentsQuery, UpdateAppointmentStatusDTO } from "./appointment.types.js";
 
 export interface ICreateAppointmentData extends CreateAppointmentDTO {
@@ -13,6 +13,7 @@ export interface IListAppointmentsInput {
 export interface IUpdateAppointmentStatusData {
     organizationId: string;
     appointmentId: string;
+    expectedStatus: AppointmentStatus;
     data: UpdateAppointmentStatusDTO;
 }
 

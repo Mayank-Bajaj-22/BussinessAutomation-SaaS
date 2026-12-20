@@ -1,3 +1,4 @@
+import { DayOfWeek } from "@prisma/client";
 import { z } from "zod";
 
 const nameSchema = z
@@ -68,6 +69,112 @@ export const assignStaffServicesSchema = z
         serviceIds: z.array(z.string()).max(100),
     });
 
+const timeSchema = z
+    .string()
+    .regex(
+        /^([01]\d|2[0-3]):([0-5]\d)$/,
+        "Invalid time format. Use HH:mm",
+    );
+
+const staffWorkingHourSchema = z
+    .strictObject({
+        dayOfWeek: z.enum(DayOfWeek),
+        isWorking: z.boolean(),
+
+        startTime: timeSchema.nullable().optional(),
+        endTime: timeSchema.nullable().optional(),
+
+        breakStart: timeSchema.nullable().optional(),
+        breakEnd: timeSchema.nullable().optional(),
+    })
+    .superRefine((data, ctx) => {
+        const {
+            isWorking,
+            startTime,
+            endTime,
+            breakStart,
+            breakEnd,
+        } = data;
+
+        if (!isWorking) {
+            if (
+                startTime || endTime ||
+                breakStart || breakEnd
+            ) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: "Non-working days cannot have working or break times",
+                    path: ["isWorking"],
+                });
+            }
+
+            return;
+        }
+
+        if (!startTime || !endTime) {
+            ctx.addIssue({
+                code: "custom",
+                message: "Start time and end time are required",
+                path: ["startTime"],
+            });
+
+            return;
+        }
+
+        if (startTime >= endTime) {
+            ctx.addIssue({
+                code: "custom",
+                message: "End time must be after start time",
+                path: ["endTime"],
+            });
+        }
+
+        if (Boolean(breakStart) !== Boolean(breakEnd)) {
+            ctx.addIssue({
+                code: "custom",
+                message: "Both break start and break end are required",
+                path: ["breakStart"],
+            });
+        }
+
+        if (breakStart && breakEnd) {
+            if (
+                breakStart >= breakEnd ||
+                breakStart < startTime ||
+                breakEnd > endTime
+            ) {
+                ctx.addIssue({
+                    code: "custom",
+                    message: "Break must be within working hours",
+                    path: ["breakStart"],
+                });
+            }
+        }
+    });
+
+export const updateStaffWorkingHoursSchema = z
+    .strictObject({
+        workingHours: z
+            .array(staffWorkingHourSchema)
+            .length(7),
+    })
+    .superRefine((data, ctx) => {
+        const days = new Set(
+            data.workingHours.map(
+                (hour) => hour.dayOfWeek,
+            ),
+        );
+
+        if (days.size !== 7) {
+            ctx.addIssue({
+                code: "custom",
+                message: "All seven unique days are required",
+                path: ["workingHours"],
+            });
+        }
+    });
+
+export type UpdateStaffWorkingHoursInput = z.infer<typeof updateStaffWorkingHoursSchema>;
 export type CreateStaffInput = z.infer<typeof createStaffSchema>;
 export type UpdateStaffInput = z.infer<typeof updateStaffSchema>;
 export type StaffListQuery = z.infer<typeof staffListQuerySchema>;

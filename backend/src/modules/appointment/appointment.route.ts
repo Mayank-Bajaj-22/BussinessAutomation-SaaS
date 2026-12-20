@@ -6,11 +6,16 @@ import {
     updateAppointmentStatus,
 } from "./appointment.controller.js";
 import { authMiddleware } from "../../common/middlewares/auth.middleware.js";
+import { organizationMiddleware } from "../../common/middlewares/organization.middleware.js";
 
 const router = express.Router();
 
 router.use(
     authMiddleware,
+);
+
+router.use(
+    organizationMiddleware,
 );
 
 router

@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { AppError } from "../../common/errors/AppError.js";
 import { IStaffRepository } from "./staff.repository.interface.js";
-import { AssignStaffServicesDTO, CreateStaffDTO, ListStaffQuery, UpdateStaffDTO } from "./staff.types.js";
+import { AssignStaffServicesDTO, CreateStaffDTO, ListStaffQuery, UpdateStaffDTO, UpdateStaffWorkingHoursDTO } from "./staff.types.js";
 
 export class StaffService {
     constructor(
@@ -198,5 +198,47 @@ export class StaffService {
 
             throw error;
         }
+    }
+
+    async getWorkingHours(
+        organizationId: string,
+        staffId: string,
+    ) {
+        const workingHours =
+            await this.staffRepo.getWorkingHours(
+                organizationId,
+                staffId,
+            );
+
+        if (workingHours === null) {
+            throw new AppError(
+                "Staff member not found",
+                404,
+            );
+        }
+
+        return workingHours;
+    }
+
+    async updateWorkingHours(
+        organizationId: string,
+        staffId: string,
+        input: UpdateStaffWorkingHoursDTO,
+    ) {
+        const workingHours =
+            await this.staffRepo.updateWorkingHours({
+                organizationId,
+                staffId,
+                data: input,
+            });
+
+        if (workingHours === null) {
+            throw new AppError(
+                "Staff member not found",
+                404,
+            );
+        }
+
+        return workingHours;
     }
 }

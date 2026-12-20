@@ -6,7 +6,7 @@ const isoDateTimeSchema = z.iso.datetime({
 });
 
 export const createAppointmentSchema = z
-    .object({
+    .strictObject({
         contactId: z.uuid(),
         serviceId: z.uuid(),
         staffId: z.uuid(),
@@ -52,18 +52,43 @@ export const appointmentListQuerySchema = z
     );
 
 export const updateAppointmentStatusSchema = z
-    .object({
+    .strictObject({
         status: z.enum([
             AppointmentStatus.CONFIRMED,
             AppointmentStatus.CANCELLED,
             AppointmentStatus.COMPLETED,
             AppointmentStatus.NO_SHOW,
         ]),
+
         cancellationReason: z
             .string()
             .trim()
+            .min(1)
             .max(500)
             .optional(),
+    })
+    .superRefine((data, ctx) => {
+        if (
+            data.status === AppointmentStatus.CANCELLED &&
+            !data.cancellationReason
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                message: "Cancellation reason is required",
+                path: ["cancellationReason"],
+            });
+        }
+
+        if (
+            data.status !== AppointmentStatus.CANCELLED &&
+            data.cancellationReason !== undefined
+        ) {
+            ctx.addIssue({
+                code: "custom",
+                message: "Cancellation reason is only allowed for cancellation",
+                path: ["cancellationReason"],
+            });
+        }
     });
 
 export type CreateAppointmentInput = z.infer<typeof createAppointmentSchema>;

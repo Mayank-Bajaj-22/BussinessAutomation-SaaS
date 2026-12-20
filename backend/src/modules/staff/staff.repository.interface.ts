@@ -1,5 +1,5 @@
-import { Staff } from "@prisma/client";
-import { AssignStaffServicesDTO, CreateStaffDTO, ListStaffQuery, UpdateStaffDTO } from "./staff.types.js";
+import { Staff, StaffWorkingHour } from "@prisma/client";
+import { AssignStaffServicesDTO, CreateStaffDTO, ListStaffQuery, UpdateStaffDTO, UpdateStaffWorkingHoursDTO } from "./staff.types.js";
 
 export interface ICreateStaffData extends CreateStaffDTO {
     organizationId: string;
@@ -33,6 +33,12 @@ export interface IServiceAssignmentResult {
     serviceIds: string[];
 }
 
+export interface IUpdateStaffWorkingHoursData {
+    organizationId: string;
+    staffId: string;
+    data: UpdateStaffWorkingHoursDTO;
+}
+
 export interface IStaffRepository {
     create(data: ICreateStaffData): Promise<Staff>;
     findById(organizationId: string, staffId: string): Promise<Staff | null>;
@@ -42,4 +48,6 @@ export interface IStaffRepository {
     update(data: IUpdateStaffData): Promise<Staff | null>;
     updateStatus(data: IUpdateStaffStatusData): Promise<Staff | null>;
     assignServices(data: IAssignStaffServicesData): Promise<IServiceAssignmentResult | null>;
+    getWorkingHours(organizationId: string, staffId: string): Promise<StaffWorkingHour[] | null>;
+    updateWorkingHours(data: IUpdateStaffWorkingHoursData): Promise<StaffWorkingHour[] | null>;
 }

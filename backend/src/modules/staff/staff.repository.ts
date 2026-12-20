@@ -1,5 +1,5 @@
-import { Prisma, Staff } from "@prisma/client";
-import { IAssignStaffServicesData, ICreateStaffData, IListStaffInput, IServiceAssignmentResult, IStaffRepository, IUpdateStaffData, IUpdateStaffStatusData } from "./staff.repository.interface.js";
+import { Prisma, Staff, StaffWorkingHour } from "@prisma/client";
+import { IAssignStaffServicesData, ICreateStaffData, IListStaffInput, IServiceAssignmentResult, IStaffRepository, IUpdateStaffData, IUpdateStaffStatusData, IUpdateStaffWorkingHoursData } from "./staff.repository.interface.js";
 import { prisma } from "../../lib/prisma.js";
 import { AppError } from "../../common/errors/AppError.js";
 
@@ -170,6 +170,101 @@ export class StaffRepository implements IStaffRepository {
                 staff,
                 serviceIds,
             };
+        });
+    }
+
+    async getWorkingHours(
+        organizationId: string,
+        staffId: string,
+    ): Promise<StaffWorkingHour[] | null> {
+        const staff = await prisma.staff.findFirst({
+            where: {
+                id: staffId,
+                organizationId,
+            },
+            select: {
+                workingHours: {
+                    orderBy: {
+                        dayOfWeek: "asc",
+                    },
+                },
+            },
+        });
+
+        return staff?.workingHours ?? null;
+    }
+
+    async updateWorkingHours(
+        input: IUpdateStaffWorkingHoursData,
+    ): Promise<StaffWorkingHour[] | null> {
+        const {
+            organizationId,
+            staffId,
+            data,
+        } = input;
+
+        return prisma.$transaction(async (tx) => {
+            const staff = await tx.staff.findFirst({
+                where: {
+                    id: staffId,
+                    organizationId,
+                },
+                select: {
+                    id: true,
+                },
+            });
+
+            if (!staff) {
+                return null;
+            }
+
+            for (const hour of data.workingHours) {
+                const workingHourData = {
+                    isWorking: hour.isWorking,
+
+                    startTime: hour.isWorking
+                        ? hour.startTime ?? null
+                        : null,
+
+                    endTime: hour.isWorking
+                        ? hour.endTime ?? null
+                        : null,
+
+                    breakStart: hour.isWorking
+                        ? hour.breakStart ?? null
+                        : null,
+
+                    breakEnd: hour.isWorking
+                        ? hour.breakEnd ?? null
+                        : null,
+                };
+
+                await tx.staffWorkingHour.upsert({
+                    where: {
+                        staffId_dayOfWeek: {
+                            staffId,
+                            dayOfWeek: hour.dayOfWeek,
+                        },
+                    },
+
+                    create: {
+                        staffId,
+                        dayOfWeek: hour.dayOfWeek,
+                        ...workingHourData,
+                    },
+
+                    update: workingHourData,
+                });
+            }
+
+            return tx.staffWorkingHour.findMany({
+                where: {
+                    staffId,
+                },
+                orderBy: {
+                    dayOfWeek: "asc",
+                },
+            });
         });
     }
 }

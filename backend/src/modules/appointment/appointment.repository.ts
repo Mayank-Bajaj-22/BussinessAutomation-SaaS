@@ -1,22 +1,21 @@
-import { Prisma, Appointment } from "@prisma/client";
-
+import { Prisma, Appointment, AppointmentStatus } from "@prisma/client";
 import { prisma } from "../../lib/prisma.js";
-
 import {
     IAppointmentRepository,
     ICreateAppointmentData,
     IListAppointmentsInput,
     IUpdateAppointmentStatusData,
-} from "./appointment.repository.interface.js";
+    } from "./appointment.repository.interface.js";
+import { AppError } from "../../common/errors/AppError.js";
+import { formatInTimeZone } from "date-fns-tz";
+import { getDayOfWeek, timeToMinutes, validateTimezone } from "../availability/availability.helper.js";
 
 export class AppointmentRepository implements IAppointmentRepository {
-    async create(
-        data: ICreateAppointmentData,
-    ): Promise<Appointment> {
+    async create(data: ICreateAppointmentData): Promise<Appointment> {
         const startAt = new Date(data.startAt);
 
         return prisma.$transaction(async (tx) => {
-            const [contact, service, staff] = await Promise.all([
+            const [contact, service, staff, settings] = await Promise.all([
                 tx.contact.findFirst({
                     where: {
                         id: data.contactId,
@@ -39,41 +38,183 @@ export class AppointmentRepository implements IAppointmentRepository {
                         isActive: true,
                     },
                 }),
+
+                tx.organizationSettings.findUnique({
+                    where: {
+                        organizationId: data.organizationId,
+                    },
+                }),
             ]);
 
             if (!contact) {
-                throw new Error("APPOINTMENT_CONTACT_NOT_FOUND");
+                throw new AppError("Contact not found", 404);
             }
 
             if (!service) {
-                throw new Error("APPOINTMENT_SERVICE_NOT_FOUND");
+                throw new AppError("Active service not found", 404);
             }
 
             if (!staff) {
-                throw new Error("APPOINTMENT_STAFF_NOT_FOUND");
+                throw new AppError("Active staff member not found", 404);
+            }
+
+            if (!settings) {
+                throw new AppError(
+                    "Organization settings are not configured",
+                    500,
+                    false
+                );
             }
 
             const assignment = await tx.staffService.findUnique({
                 where: {
                     staffId_serviceId: {
-                        staffId: data.staffId,
-                        serviceId: data.serviceId,
+                        staffId: staff.id,
+                        serviceId: service.id,
                     },
                 },
             });
 
             if (!assignment) {
-                throw new Error("APPOINTMENT_STAFF_SERVICE_MISMATCH");
+                throw new AppError("Staff member is not assigned to this service", 400);
+            }
+
+            if (startAt <= new Date()) {
+                throw new AppError("Cannot book an appointment in the past", 400);
             }
 
             const endAt = new Date(
-                startAt.getTime() + service.durationMinutes * 60_000,
+                startAt.getTime() + service.durationMinutes * 60_000
             );
+
+            const timezone = settings.timezone;
+
+            validateTimezone(timezone);
+
+            const localDate = formatInTimeZone(startAt, timezone, "yyyy-MM-dd");
+
+            const localEndDate = formatInTimeZone(endAt, timezone, "yyyy-MM-dd");
+
+            if (localDate !== localEndDate) {
+                throw new AppError("Appointment must end on the same working day", 400);
+            }
+
+            const dayOfWeek = getDayOfWeek(localDate);
+
+            const [organizationHours, staffHours] = await Promise.all([
+                tx.organizationWorkingHour.findUnique({
+                    where: {
+                        organizationId_dayOfWeek: {
+                        organizationId: data.organizationId,
+                        dayOfWeek,
+                        },
+                    },
+                }),
+
+                tx.staffWorkingHour.findFirst({
+                    where: {
+                        staffId: staff.id,
+                        dayOfWeek,
+                    },
+                }),
+            ]);
+
+            if (!organizationHours || organizationHours.isClosed) {
+                throw new AppError("Organization is closed on this day", 409);
+            }
+
+            if (
+                !staffHours ||
+                !staffHours.isWorking ||
+                !staffHours.startTime ||
+                !staffHours.endTime
+            ) {
+                throw new AppError("Staff member is not working on this day", 409);
+            }
+
+            const startMinute = timeToMinutes(
+                formatInTimeZone(startAt, timezone, "HH:mm")
+            );
+
+            const endMinute = timeToMinutes(
+                formatInTimeZone(endAt, timezone, "HH:mm")
+            );
+
+            const availableStart = Math.max(
+                timeToMinutes(organizationHours.openTime),
+                timeToMinutes(staffHours.startTime)
+            );
+
+            const availableEnd = Math.min(
+                timeToMinutes(organizationHours.closeTime),
+                timeToMinutes(staffHours.endTime)
+            );
+
+            if (
+                startMinute < availableStart ||
+                endMinute > availableEnd ||
+                endMinute <= startMinute
+            ) {
+                throw new AppError("Appointment is outside working hours", 409);
+            }
+
+            if (
+                startAt.getUTCSeconds() !== 0 ||
+                startAt.getUTCMilliseconds() !== 0 ||
+                (startMinute - availableStart) % 15 !== 0 ||
+                endMinute - startMinute !== service.durationMinutes
+            ) {
+                throw new AppError("Invalid appointment time slot", 400);
+            }
+
+            if (Boolean(staffHours.breakStart) !== Boolean(staffHours.breakEnd)) {
+                throw new AppError("Invalid staff break configuration", 409);
+            }
+
+            if (staffHours.breakStart && staffHours.breakEnd) {
+                const breakStart = timeToMinutes(staffHours.breakStart);
+
+                const breakEnd = timeToMinutes(staffHours.breakEnd);
+
+                if (
+                    breakEnd <= breakStart ||
+                    breakStart < timeToMinutes(staffHours.startTime) ||
+                    breakEnd > timeToMinutes(staffHours.endTime)
+                ) {
+                    throw new AppError("Invalid staff break configuration", 409);
+                }
+
+                if (startMinute < breakEnd && endMinute > breakStart) {
+                    throw new AppError("Appointment overlaps staff break", 409);
+                }
+            }
+
+        const conflict = await tx.appointment.findFirst({
+                where: {
+                    organizationId: data.organizationId,
+                    staffId: staff.id,
+                    status: {
+                        in: [AppointmentStatus.PENDING, AppointmentStatus.CONFIRMED],
+                    },
+                    startAt: { lt: endAt },
+                    endAt: { gt: startAt },
+                },
+                select: {
+                    id: true,
+                },
+            });
+
+            if (conflict) {
+                throw new AppError(
+                    "Staff member already has an overlapping appointment",
+                    409
+                );
+            }
 
             return tx.appointment.create({
                 data: {
                     organizationId: data.organizationId,
-                    contactId: data.contactId,
+                    contactId: contact.id,
                     serviceId: service.id,
                     staffId: staff.id,
 
@@ -87,7 +228,7 @@ export class AppointmentRepository implements IAppointmentRepository {
                     customerNote: data.customerNote ?? null,
                     idempotencyKey: data.idempotencyKey ?? null,
 
-                    status: "PENDING",
+                    status: AppointmentStatus.PENDING,
                 },
             });
         });
@@ -95,7 +236,7 @@ export class AppointmentRepository implements IAppointmentRepository {
 
     async findById(
         organizationId: string,
-        appointmentId: string,
+        appointmentId: string
     ): Promise<Appointment | null> {
         return prisma.appointment.findFirst({
             where: {
@@ -107,13 +248,13 @@ export class AppointmentRepository implements IAppointmentRepository {
 
     async findByIdempotencyKey(
         organizationId: string,
-        idempotencyKey: string,
+        idempotencyKey: string
     ): Promise<Appointment | null> {
         return prisma.appointment.findUnique({
             where: {
                 organizationId_idempotencyKey: {
-                    organizationId,
-                    idempotencyKey,
+                organizationId,
+                idempotencyKey,
                 },
             },
         });
@@ -135,12 +276,8 @@ export class AppointmentRepository implements IAppointmentRepository {
             ...(query.from || query.to
                 ? {
                     startAt: {
-                    ...(query.from
-                        ? { gte: new Date(query.from) }
-                        : {}),
-                    ...(query.to
-                        ? { lte: new Date(query.to) }
-                        : {}),
+                    ...(query.from ? { gte: new Date(query.from) } : {}),
+                    ...(query.to ? { lte: new Date(query.to) } : {}),
                     },
                 }
                 : {}),
@@ -152,7 +289,7 @@ export class AppointmentRepository implements IAppointmentRepository {
                 orderBy: { startAt: "asc" },
                 skip: (query.page - 1) * query.limit,
                 take: query.limit,
-            }),
+        }),
 
             prisma.appointment.count({ where }),
         ]);
@@ -161,7 +298,7 @@ export class AppointmentRepository implements IAppointmentRepository {
     }
 
     async updateStatus(
-        data: IUpdateAppointmentStatusData,
+        data: IUpdateAppointmentStatusData
     ): Promise<Appointment | null> {
         const result = await prisma.appointment.updateMany({
             where: {
@@ -171,11 +308,10 @@ export class AppointmentRepository implements IAppointmentRepository {
             data: {
                 status: data.data.status,
                 ...(data.data.status === "CANCELLED"
-                    ? {
-                        cancellationReason:
-                            data.data.cancellationReason ?? null,
-                        }
-                    : {}),
+                ? {
+                    cancellationReason: data.data.cancellationReason ?? null,
+                    }
+                : {}),
             },
         });
 
@@ -183,9 +319,6 @@ export class AppointmentRepository implements IAppointmentRepository {
             return null;
         }
 
-        return this.findById(
-            data.organizationId,
-            data.appointmentId,
-        );
+        return this.findById(data.organizationId, data.appointmentId);
     }
 }

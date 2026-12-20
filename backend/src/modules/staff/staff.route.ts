@@ -1,29 +1,50 @@
 import express from "express";
-import { assignStaffServices, createStaff, getStaffById, listStaff, updateStaff, updateStaffStatus } from "./staff.controller.js";
+import { MembershipRole } from "@prisma/client";
+import {
+    assignStaffServices,
+    createStaff,
+    getStaffById,
+    listStaff,
+    updateStaff,
+    updateStaffStatus,
+    getStaffWorkingHours,
+    updateStaffWorkingHours,
+} from "./staff.controller.js";
 import { authMiddleware } from "../../common/middlewares/auth.middleware.js";
+import { organizationMiddleware } from "../../common/middlewares/organization.middleware.js";
+import { authorize } from "../../common/middlewares/authorize.middleware.js";
 
 const router = express.Router();
 
-router.use(
-    authMiddleware,
+router.use(authMiddleware);
+router.use(organizationMiddleware);
+
+const canManageStaff = authorize(
+    MembershipRole.OWNER,
+    MembershipRole.ADMIN,
 );
 
 router
     .route("/")
-    .post(createStaff)
+    .post(canManageStaff, createStaff)
     .get(listStaff);
 
 router
     .route("/:staffId")
     .get(getStaffById)
-    .patch(updateStaff);
+    .patch(canManageStaff, updateStaff);
 
 router
     .route("/:staffId/status")
-    .patch(updateStaffStatus);
+    .patch(canManageStaff, updateStaffStatus);
 
 router
     .route("/:staffId/services")
-    .put(assignStaffServices);
+    .put(canManageStaff, assignStaffServices);
+
+router
+    .route("/:staffId/working-hours")
+    .get(getStaffWorkingHours)
+    .put(canManageStaff, updateStaffWorkingHours);
 
 export default router;

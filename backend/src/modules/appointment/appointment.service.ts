@@ -1,26 +1,86 @@
-import { AppointmentStatus, Prisma } from "@prisma/client";
+import {
+    Appointment,
+    AppointmentStatus,
+    Prisma,
+} from "@prisma/client";
+
 import { AppError } from "../../common/errors/AppError.js";
-import { IAppointmentRepository } from "./appointment.repository.interface.js";
-import { CreateAppointmentDTO, ListAppointmentsQuery, UpdateAppointmentStatusDTO } from "./appointment.types.js";
+
+import {
+    IAppointmentRepository,
+} from "./appointment.repository.interface.js";
+
+import {
+    CreateAppointmentDTO,
+    ListAppointmentsQuery,
+    UpdateAppointmentStatusDTO,
+} from "./appointment.types.js";
+
+const ALLOWED_TRANSITIONS: Record<
+    AppointmentStatus,
+    AppointmentStatus[]
+> = {
+    PENDING: [
+        AppointmentStatus.CONFIRMED,
+        AppointmentStatus.CANCELLED,
+    ],
+
+    CONFIRMED: [
+        AppointmentStatus.CANCELLED,
+        AppointmentStatus.COMPLETED,
+        AppointmentStatus.NO_SHOW,
+    ],
+
+    CANCELLED: [],
+    COMPLETED: [],
+    NO_SHOW: [],
+};
 
 export class AppointmentService {
     constructor(
-        private readonly appointmentRepo: IAppointmentRepository,
+        private readonly appointmentRepo:
+            IAppointmentRepository,
     ) {}
+
+    private verifyIdempotencyPayload(
+        existing: Appointment,
+        input: CreateAppointmentDTO,
+    ): Appointment {
+        const matches =
+            existing.contactId === input.contactId &&
+            existing.serviceId === input.serviceId &&
+            existing.staffId === input.staffId &&
+            existing.startAt.getTime() ===
+                new Date(input.startAt).getTime() &&
+            existing.customerNote ===
+                (input.customerNote ?? null);
+
+        if (!matches) {
+            throw new AppError(
+                "Idempotency key already used with a different payload",
+                409,
+            );
+        }
+
+        return existing;
+    }
 
     async createAppointment(
         organizationId: string,
-        input: CreateAppointmentDTO,  
+        input: CreateAppointmentDTO,
     ) {
         if (input.idempotencyKey) {
-            const existing = 
+            const existing =
                 await this.appointmentRepo.findByIdempotencyKey(
                     organizationId,
                     input.idempotencyKey,
                 );
 
             if (existing) {
-                return existing;
+                return this.verifyIdempotencyPayload(
+                    existing,
+                    input,
+                );
             }
         }
 
@@ -30,59 +90,43 @@ export class AppointmentService {
                 ...input,
             });
         } catch (error: unknown) {
-            if (
-                error instanceof Error &&
-                error.message === "APPOINTMENT_CONTACT_NOT_FOUND"
-            ) {
-                throw new AppError(
-                    "Contact not found", 
-                    404
-                );
-            }
+            // Recover concurrent retries using the same key.
+            if (input.idempotencyKey) {
+                const existing =
+                    await this.appointmentRepo.findByIdempotencyKey(
+                        organizationId,
+                        input.idempotencyKey,
+                    );
 
-            if (
-                error instanceof Error &&
-                error.message === "APPOINTMENT_STAFF_NOT_FOUND"
-            ) {
-                throw new AppError(
-                    "Active staff member not found",
-                    404,
-                );
-            }
-
-            if (
-                error instanceof Error &&
-                error.message === "APPOINTMENT_STAFF_SERVICE_MISMATCH"
-            ) {
-                throw new AppError(
-                    "This staff member is not assigned to the selected service",
-                    400,
-                );
-            }
-
-            if (
-                error instanceof Prisma.PrismaClientKnownRequestError
-            ) {
-                if (error.code === "P2002" && input.idempotencyKey) {
-                    const existing = 
-                        await this.appointmentRepo.findByIdempotencyKey(
-                            organizationId,
-                            input.idempotencyKey,
-                        );
-
-                    if (existing) {
-                        return existing;
-                    }
+                if (existing) {
+                    return this.verifyIdempotencyPayload(
+                        existing,
+                        input,
+                    );
                 }
+            }
+
+            if (error instanceof AppError) {
+                throw error;
+            }
+
+            if (
+                error instanceof
+                    Prisma.PrismaClientKnownRequestError
+            ) {
+                const details = [
+                    error.message,
+                    JSON.stringify(error.meta ?? {}),
+                ].join(" ");
 
                 if (
-                    error.code === "P2004" &&
-                    JSON.stringify(error.meta ?? {}).includes(
+                    details.includes(
                         "appointments_staff_no_overlap",
-                    )
+                    ) ||
+                    details.includes("23P01")
                 ) {
                     throw new AppError(
-                        "This staff member already has an overlapping appointment",
+                        "Staff member already has an overlapping appointment",
                         409,
                     );
                 }
@@ -96,13 +140,17 @@ export class AppointmentService {
         organizationId: string,
         appointmentId: string,
     ) {
-        const appointment = await this.appointmentRepo.findById(
-            organizationId,
-            appointmentId,
-        );
+        const appointment =
+            await this.appointmentRepo.findById(
+                organizationId,
+                appointmentId,
+            );
 
         if (!appointment) {
-            throw new AppError("Appointment not found", 404);
+            throw new AppError(
+                "Appointment not found",
+                404,
+            );
         }
 
         return appointment;
@@ -112,20 +160,23 @@ export class AppointmentService {
         organizationId: string,
         query: ListAppointmentsQuery,
     ) {
-        const result = await this.appointmentRepo.list({
-            organizationId,
-            query,
-        });
+        const result =
+            await this.appointmentRepo.list({
+                organizationId,
+                query,
+            });
 
         return {
             ...result,
             page: query.page,
             limit: query.limit,
-            totalPages: Math.ceil(result.total / query.limit),
+            totalPages: Math.ceil(
+                result.total / query.limit,
+            ),
         };
     }
 
-      async updateAppointmentStatus(
+    async updateAppointmentStatus(
         organizationId: string,
         appointmentId: string,
         input: UpdateAppointmentStatusDTO,
@@ -135,26 +186,9 @@ export class AppointmentService {
             appointmentId,
         );
 
-        const allowedTransitions: Record<
-            AppointmentStatus,
-            AppointmentStatus[]
-        > = {
-        PENDING: [
-            AppointmentStatus.CONFIRMED,
-            AppointmentStatus.CANCELLED,
-        ],
-        CONFIRMED: [
-            AppointmentStatus.CANCELLED,
-            AppointmentStatus.COMPLETED,
-            AppointmentStatus.NO_SHOW,
-        ],
-        CANCELLED: [],
-        COMPLETED: [],
-        NO_SHOW: [],
-        };
-
         if (
-            !allowedTransitions[current.status].includes(input.status)
+            !ALLOWED_TRANSITIONS[current.status]
+                .includes(input.status)
         ) {
             throw new AppError(
                 `Cannot transition appointment from ${current.status} to ${input.status}`,
@@ -172,14 +206,41 @@ export class AppointmentService {
             );
         }
 
-        const updated = await this.appointmentRepo.updateStatus({
-            organizationId,
-            appointmentId,
-            data: input,
-        });
+        const now = new Date();
+
+        if (
+            input.status === AppointmentStatus.COMPLETED &&
+            current.endAt > now
+        ) {
+            throw new AppError(
+                "Appointment has not ended yet",
+                409,
+            );
+        }
+
+        if (
+            input.status === AppointmentStatus.NO_SHOW &&
+            current.startAt > now
+        ) {
+            throw new AppError(
+                "Appointment has not started yet",
+                409,
+            );
+        }
+
+        const updated =
+            await this.appointmentRepo.updateStatus({
+                organizationId,
+                appointmentId,
+                expectedStatus: current.status,
+                data: input,
+            });
 
         if (!updated) {
-            throw new AppError("Appointment not found", 404);
+            throw new AppError(
+                "Appointment status changed concurrently. Please retry.",
+                409,
+            );
         }
 
         return updated;

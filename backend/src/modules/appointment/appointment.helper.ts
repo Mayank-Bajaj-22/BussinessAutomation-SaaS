@@ -2,10 +2,13 @@ import { Request } from "express";
 import { AppError } from "../../common/errors/AppError.js";
 
 export function getOrganizationId(req: Request): string {
-    const organizationId = req.user?.organizationId;
+    const organizationId = req.organization?.id;
 
     if (!organizationId) {
-        throw new AppError("Organization ID is missing.", 401);
+        throw new AppError(
+            "Organization context is missing",
+            403,
+        );
     }
 
     return organizationId;
