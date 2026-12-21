@@ -267,4 +267,33 @@ export class StaffRepository implements IStaffRepository {
             });
         });
     }
+
+    async findActiveStaffByService(
+        organizationId: string,
+        serviceId: string,
+    ): Promise<Pick<Staff, "id" | "name">[]> {
+        return prisma.staff.findMany({
+            where: {
+                organizationId,
+                isActive: true,
+                services: {
+                    some: {
+                        serviceId,
+                        service: {
+                            organizationId,
+                            isActive: true,
+                        },
+                    },
+                },
+            },
+            select: {
+                id: true,
+                name: true,
+            },
+            orderBy: [
+                { name: "asc" },
+                { id: "asc" },
+            ],
+        });
+    }
 }

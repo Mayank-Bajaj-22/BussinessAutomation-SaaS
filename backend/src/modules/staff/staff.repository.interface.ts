@@ -50,4 +50,5 @@ export interface IStaffRepository {
     assignServices(data: IAssignStaffServicesData): Promise<IServiceAssignmentResult | null>;
     getWorkingHours(organizationId: string, staffId: string): Promise<StaffWorkingHour[] | null>;
     updateWorkingHours(data: IUpdateStaffWorkingHoursData): Promise<StaffWorkingHour[] | null>;
+    findActiveStaffByService(organizationId: string, serviceId: string): Promise<Pick<Staff, "id" | "name">[]>;
 }

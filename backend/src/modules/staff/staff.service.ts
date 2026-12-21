@@ -241,4 +241,14 @@ export class StaffService {
 
         return workingHours;
     }
+
+    async getActiveStaffByService(
+        organizationId: string,
+        serviceId: string,
+    ) {
+        return this.staffRepo.findActiveStaffByService(
+            organizationId,
+            serviceId,
+        );
+    }
 }
