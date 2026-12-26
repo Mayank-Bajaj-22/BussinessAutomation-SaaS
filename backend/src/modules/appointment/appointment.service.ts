@@ -1,20 +1,7 @@
-import {
-    Appointment,
-    AppointmentStatus,
-    Prisma,
-} from "@prisma/client";
-
+import { Appointment, AppointmentStatus, Prisma } from "@prisma/client";
 import { AppError } from "../../common/errors/AppError.js";
-
-import {
-    IAppointmentRepository,
-} from "./appointment.repository.interface.js";
-
-import {
-    CreateAppointmentDTO,
-    ListAppointmentsQuery,
-    UpdateAppointmentStatusDTO,
-} from "./appointment.types.js";
+import { IAppointmentRepository } from "./appointment.repository.interface.js";
+import { CreateAppointmentDTO, ListAppointmentsQuery, UpdateAppointmentStatusDTO } from "./appointment.types.js";
 
 const ALLOWED_TRANSITIONS: Record<
     AppointmentStatus,

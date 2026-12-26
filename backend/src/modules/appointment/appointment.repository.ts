@@ -298,27 +298,26 @@ export class AppointmentRepository implements IAppointmentRepository {
     }
 
     async updateStatus(
-        data: IUpdateAppointmentStatusData
+        data: IUpdateAppointmentStatusData,
     ): Promise<Appointment | null> {
-        const result = await prisma.appointment.updateMany({
+        const result = await prisma.appointment.updateManyAndReturn({
             where: {
                 id: data.appointmentId,
                 organizationId: data.organizationId,
+                status: data.expectedStatus,
             },
             data: {
                 status: data.data.status,
-                ...(data.data.status === "CANCELLED"
-                ? {
-                    cancellationReason: data.data.cancellationReason ?? null,
+
+                ...(data.data.status === AppointmentStatus.CANCELLED
+                    ? {
+                        cancellationReason:
+                            data.data.cancellationReason ?? null,
                     }
-                : {}),
+                    : {}),
             },
         });
 
-        if (result.count === 0) {
-            return null;
-        }
-
-        return this.findById(data.organizationId, data.appointmentId);
+        return result[0] ?? null;
     }
 }
